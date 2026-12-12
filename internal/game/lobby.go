@@ -838,31 +838,35 @@ func (lobby *Lobby) tickLogic(expectedTicker *time.Ticker) bool {
 		revealHintAtXOrLower := revealHintEveryXMilliseconds * int64(lobby.hintsLeft)
 		timeLeft := lobby.roundEndTime - currentTime
 		if timeLeft <= revealHintAtXOrLower {
-			lobby.hintsLeft--
-
-			// We are trying til we find a yet unshown wordhint. Since we have
-			// thread safety and have already checked that there's a hint
-			// left, this loop can never spin forever.
-			for {
-				randomIndex := rand.Int() % len(lobby.wordHints)
-				if lobby.wordHints[randomIndex].Character == 0 {
-					lobby.wordHints[randomIndex].Character = []rune(lobby.CurrentWord)[randomIndex]
-					lobby.wordHints[randomIndex].Revealed = true
-					lobby.wordHintsShown[randomIndex].Revealed = true
-					wordHintData := &Event{
-						Type: EventTypeUpdateWordHint,
-						Data: lobby.wordHints,
-					}
-					lobby.broadcastConditional(wordHintData, IsAllowedToSeeHints)
-
-					wordHintsShownData := &Event{
-						Type: EventTypeUpdateWordHint,
-						Data: lobby.wordHintsShown,
-					}
-					lobby.broadcastConditional(wordHintsShownData, IsAllowedToSeeRevealedHints)
-					break
+			hintableIndices := make([]int, 0, 16)
+			for i, hint := range lobby.wordHints {
+				if hint.Character == 0 && !hint.Revealed {
+					hintableIndices = append(hintableIndices, i)
 				}
 			}
+			// All characters are revealed, or the word has less revealable characters than potential hints.
+			// This can be caused by words containing lots of underscores or dashes for example.
+			if len(hintableIndices) == 0 {
+				return true
+			}
+
+			index := hintableIndices[rand.IntN(len(hintableIndices))]
+			lobby.wordHints[index].Character = lobby.wordHintsShown[index].Character
+			lobby.wordHints[index].Revealed = true
+			lobby.wordHintsShown[index].Revealed = true
+			lobby.hintsLeft--
+
+			wordHintData := &Event{
+				Type: EventTypeUpdateWordHint,
+				Data: lobby.wordHints,
+			}
+			lobby.broadcastConditional(wordHintData, IsAllowedToSeeHints)
+
+			wordHintsShownData := &Event{
+				Type: EventTypeUpdateWordHint,
+				Data: lobby.wordHintsShown,
+			}
+			lobby.broadcastConditional(wordHintsShownData, IsAllowedToSeeRevealedHints)
 		}
 	}
 

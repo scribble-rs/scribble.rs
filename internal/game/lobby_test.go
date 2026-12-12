@@ -327,6 +327,38 @@ func getUnexportedField(field reflect.Value) any {
 	return reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Interface()
 }
 
+func Test_tickLogic_moreHintsThanRevealableCharacters(t *testing.T) {
+	t.Parallel()
+
+	lobby := &Lobby{
+		EditableLobbySettings: EditableLobbySettings{DrawingTime: 120},
+		State:                 Ongoing,
+		wordChoice:            []string{"__é--"},
+	}
+	require.NoError(t, lobby.selectWord(0))
+	require.Equal(t, 2, lobby.hintsLeft)
+
+	// Both hints are due, but only the middle character can be revealed.
+	lobby.roundEndTime = time.Now().Add(30 * time.Second).UnixMilli()
+	require.True(t, lobby.tickLogic(nil))
+	require.Equal(t, 'é', lobby.wordHints[2].Character)
+	require.True(t, lobby.wordHints[2].Revealed)
+	require.True(t, lobby.wordHintsShown[2].Revealed)
+	require.Equal(t, 1, lobby.hintsLeft)
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- lobby.tickLogic(nil)
+	}()
+	select {
+	case keepTicking := <-done:
+		require.True(t, keepTicking)
+		require.Equal(t, 1, lobby.hintsLeft)
+	case <-time.After(time.Second):
+		t.Fatal("tickLogic hung after all characters were revealed")
+	}
+}
+
 func Test_wordSelectionEvent(t *testing.T) {
 	t.Parallel()
 
