@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -209,6 +210,103 @@ func Test_chillScoring_calculateGuesserScore(t *testing.T) {
 	}
 }
 
+func Test_adjustableScoringAlgorithm_CalculateGuesserScoreIncludesBonus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name               string
+		scoring            *adjustableScoringAlgorithm
+		hintCount          int
+		hintsLeft          int
+		playerCount        int
+		wantUnbonusedScore int
+		wantGuesserAward   int
+	}{
+		{
+			name:               "chill two-player game",
+			scoring:            ChillScoring,
+			hintCount:          2,
+			hintsLeft:          2,
+			playerCount:        2,
+			wantUnbonusedScore: 251,
+			wantGuesserAward:   263,
+		},
+		{
+			name:               "competitive multiplayer game after a hint",
+			scoring:            CompetitiveScoring,
+			hintCount:          2,
+			hintsLeft:          1,
+			playerCount:        4,
+			wantUnbonusedScore: 325,
+			wantGuesserAward:   341,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			players := make([]*Player, test.playerCount)
+			for i := range players {
+				players[i] = &Player{Connected: true, State: Guessing}
+			}
+			synctest.Test(t, func(t *testing.T) {
+				lobby := &Lobby{
+					EditableLobbySettings: EditableLobbySettings{DrawingTime: 120},
+					hintCount:             test.hintCount,
+					hintsLeft:             test.hintsLeft,
+					roundEndTime:          time.Now().Add(115 * time.Second).UnixMilli(),
+					players:               players,
+				}
+
+				unbonusedScore, guesserAward := test.scoring.CalculateGuesserScore(lobby)
+				require.Equal(t, test.wantUnbonusedScore, unbonusedScore)
+				require.Equal(t, test.wantGuesserAward, guesserAward)
+			})
+		})
+	}
+}
+
+func Test_handleMessage_threeCorrectGuessesAndOneDrawer(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		lobby := &Lobby{
+			EditableLobbySettings: EditableLobbySettings{DrawingTime: 120, Rounds: 1},
+			Round:                 1,
+			State:                 Ongoing,
+			ScoreCalculation:      ChillScoring,
+			wordChoice:            []string{"apple"},
+			lowercaser:            WordlistData["english"].Lowercaser(),
+			WriteObject:           noOpWriteObject,
+			WritePreparedMessage:  noOpWritePreparedMessage,
+		}
+		first := lobby.JoinPlayer("First")
+		second := lobby.JoinPlayer("Second")
+		third := lobby.JoinPlayer("Third")
+		drawer := lobby.JoinPlayer("Drawer")
+		drawer.State = Drawing
+		for _, player := range lobby.players {
+			player.Connected = true
+		}
+		require.NoError(t, lobby.selectWord(0))
+
+		time.Sleep(5 * time.Second)
+		handleMessage("apple", first, lobby)
+		time.Sleep(5 * time.Second)
+		handleMessage("apple", second, lobby)
+		require.Zero(t, drawer.Score)
+
+		time.Sleep(20 * time.Second)
+		handleMessage("apple", third, lobby)
+
+		require.Equal(t, GameOver, lobby.State)
+		require.Equal(t, 263, first.Score)
+		require.Equal(t, 256, second.Score)
+		require.Equal(t, 231, third.Score)
+		// The drawer receives the average of the unbonused scores 251, 244 and 220.
+		require.Equal(t, 238, drawer.Score)
+	})
+}
+
 func Test_handleNameChangeEvent(t *testing.T) {
 	t.Parallel()
 
@@ -398,12 +496,14 @@ func Test_lobby_calculateDrawerScore(t *testing.T) {
 			players: []*Player{
 				drawer,
 				{
-					Connected: false,
-					LastScore: 100,
+					Connected:        false,
+					LastScore:        100,
+					lastUnbonusedGuesserScore: 100,
 				},
 				{
-					Connected: false,
-					LastScore: 200,
+					Connected:        false,
+					LastScore:        200,
+					lastUnbonusedGuesserScore: 200,
 				},
 			},
 			ScoreCalculation: ChillScoring,
@@ -418,12 +518,14 @@ func Test_lobby_calculateDrawerScore(t *testing.T) {
 			players: []*Player{
 				drawer,
 				{
-					Connected: false,
-					LastScore: 0,
+					Connected:        false,
+					LastScore:        0,
+					lastUnbonusedGuesserScore: 0,
 				},
 				{
-					Connected: false,
-					LastScore: 0,
+					Connected:        false,
+					LastScore:        0,
+					lastUnbonusedGuesserScore: 0,
 				},
 			},
 			ScoreCalculation: ChillScoring,
@@ -458,12 +560,14 @@ func Test_lobby_calculateDrawerScore(t *testing.T) {
 			players: []*Player{
 				drawer,
 				{
-					Connected: true,
-					LastScore: 100,
+					Connected:        true,
+					LastScore:        110,
+					lastUnbonusedGuesserScore: 100,
 				},
 				{
-					Connected: true,
-					LastScore: 200,
+					Connected:        true,
+					LastScore:        220,
+					lastUnbonusedGuesserScore: 200,
 				},
 			},
 			ScoreCalculation: ChillScoring,
@@ -478,20 +582,24 @@ func Test_lobby_calculateDrawerScore(t *testing.T) {
 			players: []*Player{
 				drawer,
 				{
-					Connected: true,
-					LastScore: 100,
+					Connected:        true,
+					LastScore:        100,
+					lastUnbonusedGuesserScore: 100,
 				},
 				{
-					Connected: false,
-					LastScore: 200,
+					Connected:        false,
+					LastScore:        200,
+					lastUnbonusedGuesserScore: 200,
 				},
 				{
-					Connected: true,
-					LastScore: 0,
+					Connected:        true,
+					LastScore:        0,
+					lastUnbonusedGuesserScore: 0,
 				},
 				{
-					Connected: false,
-					LastScore: 0,
+					Connected:        false,
+					LastScore:        0,
+					lastUnbonusedGuesserScore: 0,
 				},
 			},
 			ScoreCalculation: ChillScoring,
@@ -506,20 +614,24 @@ func Test_lobby_calculateDrawerScore(t *testing.T) {
 			players: []*Player{
 				drawer,
 				{
-					Connected: true,
-					LastScore: 100,
+					Connected:        true,
+					LastScore:        100,
+					lastUnbonusedGuesserScore: 100,
 				},
 				{
-					Connected: true,
-					LastScore: 200,
+					Connected:        true,
+					LastScore:        200,
+					lastUnbonusedGuesserScore: 200,
 				},
 				{
-					Connected: false,
-					LastScore: 300,
+					Connected:        false,
+					LastScore:        300,
+					lastUnbonusedGuesserScore: 300,
 				},
 				{
-					Connected: false,
-					LastScore: 400,
+					Connected:        false,
+					LastScore:        400,
+					lastUnbonusedGuesserScore: 400,
 				},
 			},
 			ScoreCalculation: ChillScoring,
