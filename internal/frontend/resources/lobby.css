@@ -452,6 +452,11 @@ kbd {
     padding: 0.3em 0.2em 0.2em 0.3em;
 }
 
+.message-content {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+}
+
 .message:nth-child(2n) {
     background-color: rgb(240, 238, 238);
 }
