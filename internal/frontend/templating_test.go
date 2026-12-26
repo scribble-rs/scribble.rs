@@ -2,6 +2,7 @@ package frontend
 
 import (
 	"bytes"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/scribble-rs/scribble.rs/internal/api"
@@ -13,9 +14,19 @@ import (
 func Test_templateLobbyPage(t *testing.T) {
 	t.Parallel()
 
-	var buffer bytes.Buffer
-	err := pageTemplates.ExecuteTemplate(&buffer,
-		"lobby-page", &lobbyPageData{
+	for _, tc := range []struct {
+		acceptLanguage string
+		wantLocale     string
+	}{
+		{"de-DE", "de"},
+		{"en-US", "en"},
+		{"", "en-us"},
+	} {
+		request := httptest.NewRequest("GET", "/", nil)
+		request.Header.Set("Accept-Language", tc.acceptLanguage)
+		translation, locale := determineTranslation(request)
+		var buffer bytes.Buffer
+		err := pageTemplates.ExecuteTemplate(&buffer, "lobby-page", &lobbyPageData{
 			BasePageConfig: &BasePageConfig{
 				checksums: make(map[string]string),
 			},
@@ -23,10 +34,11 @@ func Test_templateLobbyPage(t *testing.T) {
 				SettingBounds: config.Default.LobbySettingBounds,
 				GameConstants: api.GameConstantsData,
 			},
-			Translation: translations.DefaultTranslation,
+			Translation: translation,
+			Locale:      locale,
 		})
-	if err != nil {
-		t.Errorf("Error templating: %s", err)
+		require.NoError(t, err)
+		require.Contains(t, buffer.String(), `<html lang="`+tc.wantLocale+`">`)
 	}
 }
 
