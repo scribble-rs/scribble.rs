@@ -20,6 +20,7 @@ func init() {
 	initPersianTranslation()
 	initFrenchTranslation()
 	initIndonesianTranslation()
+	initItalianTranslation()
 }
 
 var translationRegistry = make(map[string]*Translation)
